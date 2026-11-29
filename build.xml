@@ -22,10 +22,10 @@
 	<property name="network.version" value="26.0.45" />
 	<property name="kdbx.version" value="26.1.13" />
 	<property name="soderer-console.version" value="26.0.18" />
-	<property name="soderer-swing.version" value="26.0.55" />
-	<property name="soderer-utilities.version" value="26.3.7" />
-	<property name="soderer-remote.version" value="26.0.25" />
-	<property name="soderer-applicationbase.version" value="26.0.67" />
+	<property name="soderer-swing.version" value="26.0.56" />
+	<property name="soderer-utilities.version" value="26.3.10" />
+	<property name="soderer-remote.version" value="26.0.26" />
+	<property name="soderer-applicationbase.version" value="26.0.70" />
 
 	<patternset id="application.resources">
 		<include name="**/LanguageProperties*.properties" />
