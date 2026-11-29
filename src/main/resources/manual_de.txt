@@ -17,6 +17,9 @@ ERSTE SCHRITTE
 ANZEIGE
 Links steht der Verzeichnisbaum des Handys. Fett dargestellte Ordner werden gesichert.
 Rechts steht der Verzeichnisbaum der zugeordneten Freigabe.
+Ohne angeschlossenes Handy lässt sich unter "Sicherungsziel" eine Freigabe zum Ansehen auswählen.
+Sie wird dann nur angezeigt (Nur Ansicht): Dateien können geöffnet, aber nicht gelöscht werden,
+und es wird keine Zuordnung gespeichert.
 Ein Doppelklick (oder Enter) auf eine Datei öffnet sie mit der Standardanwendung des Systems,
 z.B. Bilder in der Fotoanzeige. Dazu wird eine Kopie in einen temporären Ordner geladen.
 Über das Kontextmenü (rechte Maustaste) oder die Entf-Taste lassen sich markierte Dateien auf dem

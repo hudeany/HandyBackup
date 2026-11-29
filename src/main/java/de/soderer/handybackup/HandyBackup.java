@@ -198,6 +198,8 @@ public class HandyBackup extends UpdateableGuiApplication {
 
 	// Only accessed in the event dispatch thread
 	private MtpDevice currentDevice;
+	/** Name of the share shown read-only while no device with serial number is selected, null for none */
+	private String viewShareName = null;
 	private volatile BackupEngine runningBackup;
 	private volatile boolean cancelRequested = false;
 	private boolean backupActive = false;
@@ -362,7 +364,11 @@ public class HandyBackup extends UpdateableGuiApplication {
 		});
 		shareCombo.addActionListener(event -> {
 			if (!updatingShareCombo) {
-				onShareAssignmentChanged();
+				if (isViewMode()) {
+					onViewShareChanged();
+				} else {
+					onShareAssignmentChanged();
+				}
 			}
 		});
 		deleteAfterDaysSpinner.addChangeListener(event -> {
@@ -683,6 +689,13 @@ public class HandyBackup extends UpdateableGuiApplication {
 	}
 
 	private void selectDevice(final MtpDevice device) {
+		if (device == null || device.serialNumber() == null) {
+			// Keep showing the share of the previous device read-only
+			final ShareDefinition previousShare = getDisplayedShare();
+			if (previousShare != null) {
+				viewShareName = previousShare.getName();
+			}
+		}
 		currentDevice = device;
 		deviceTree.clear(LangResources.get(device == null ? "noDeviceSelected" : "openingDevice"));
 		updateDeviceInfo();
@@ -782,7 +795,10 @@ public class HandyBackup extends UpdateableGuiApplication {
 		shareInfoPanel.removeAll();
 		if (share != null) {
 			shareInfoPanel.add(new Chip(null, share.getDisplayPath(), ChipStyle.ACCENTUATED));
-		} else if (currentDevice != null) {
+			if (isViewMode()) {
+				shareInfoPanel.add(new Chip(null, LangResources.get("shareViewReadOnly"), ChipStyle.NEUTRAL));
+			}
+		} else if (currentDevice != null && !isViewMode()) {
 			shareInfoPanel.add(new Chip(null, noShareText, ChipStyle.ALERT));
 		}
 		shareInfoPanel.revalidate();
@@ -808,9 +824,14 @@ public class HandyBackup extends UpdateableGuiApplication {
 
 	/**
 	 * Selects the share assigned to the current device and shows its tree.
+	 * Without a device (view mode) the share chosen for viewing is shown read-only.
 	 */
 	private void updateShareSelection() {
-		final ShareDefinition share = getAssignedShare();
+		if (isViewMode() && configuration.getShare(viewShareName) == null) {
+			// Nothing chosen yet (or removed): with a single share, show it directly
+			viewShareName = configuration.getShares().size() == 1 ? configuration.getShares().get(0).getName() : null;
+		}
+		final ShareDefinition share = getDisplayedShare();
 		updatingShareCombo = true;
 		try {
 			shareCombo.setSelectedItem(share == null ? noShareText : share.getName());
@@ -877,6 +898,34 @@ public class HandyBackup extends UpdateableGuiApplication {
 		}
 	}
 
+	/**
+	 * View mode: no device with serial number is selected. The share tree can then be viewed read-only:
+	 * the share selection assigns nothing and files cannot be deleted.
+	 */
+	private boolean isViewMode() {
+		return currentDevice == null || currentDevice.serialNumber() == null;
+	}
+
+	/**
+	 * Share shown in the share tree: in view mode the share chosen for viewing, otherwise the share assigned to the current device.
+	 */
+	private ShareDefinition getDisplayedShare() {
+		if (isViewMode()) {
+			return viewShareName == null ? null : configuration.getShare(viewShareName);
+		} else {
+			return getAssignedShare();
+		}
+	}
+
+	/**
+	 * Shows another share read-only, without assigning anything.
+	 */
+	private void onViewShareChanged() {
+		final String selected = (String) shareCombo.getSelectedItem();
+		viewShareName = noShareText.equals(selected) ? null : selected;
+		updateShareSelection();
+	}
+
 	private ShareDefinition getAssignedShare() {
 		if (currentDevice == null || currentDevice.serialNumber() == null) {
 			return null;
@@ -908,8 +957,10 @@ public class HandyBackup extends UpdateableGuiApplication {
 
 	private void showShareTree(final ShareDefinition share) {
 		updateShareInfo(share);
+		// Read-only in view mode: without a delete handler the tree offers no deletion
+		shareTree.setFileDeleteHandler(isViewMode() ? null : this::deleteShareFiles);
 		if (share == null) {
-			shareTree.clear(LangResources.get("noShareAssignedTree"));
+			shareTree.clear(LangResources.get(isViewMode() ? "shareTreeSelectForView" : "noShareAssignedTree"));
 			return;
 		}
 		shareTree.clear(LangResources.get("connectingTo", share.getDisplayPath()));
@@ -917,7 +968,7 @@ public class HandyBackup extends UpdateableGuiApplication {
 			try {
 				final BackupTarget connection = getBackupTarget(share);
 				SwingUtilities.invokeLater(() -> {
-					if (share == getAssignedShare()) {
+					if (share == getDisplayedShare()) {
 						final TreeEntry root = new TreeEntry(share.getDisplayPath(), share.getBasePath(), true, -1, null, false);
 						shareTree.setRoot(root, folder -> loadShareFolder(connection, share, folder));
 					}
@@ -1639,6 +1690,9 @@ public class HandyBackup extends UpdateableGuiApplication {
 		if (backupActive) {
 			log(LangResources.get("noDeleteDuringBackup"));
 			return;
+		} else if (isViewMode()) {
+			log(LangResources.get("shareViewNoDelete"));
+			return;
 		}
 		final ShareDefinition share = getAssignedShare();
 		if (share == null) {
@@ -1851,7 +1905,7 @@ public class HandyBackup extends UpdateableGuiApplication {
 		if (!checkViewPossible()) {
 			return;
 		}
-		final ShareDefinition share = getAssignedShare();
+		final ShareDefinition share = getDisplayedShare();
 		if (share == null) {
 			return;
 		}
@@ -1973,7 +2027,8 @@ public class HandyBackup extends UpdateableGuiApplication {
 		startButton.setEnabled(ready && !backupActive);
 		cancelButton.setEnabled(backupActive && cancelButton.isEnabled());
 		deviceCombo.setEnabled(!backupActive);
-		shareCombo.setEnabled(currentDevice != null && currentDevice.serialNumber() != null && !backupActive);
+		// Without a device the selection only chooses the share to view
+		shareCombo.setEnabled(!backupActive);
 		final boolean deleteSettingEditable = ready && !backupActive;
 		deleteAfterDaysLabel.setEnabled(deleteSettingEditable);
 		deleteAfterDaysSpinner.setEnabled(deleteSettingEditable);

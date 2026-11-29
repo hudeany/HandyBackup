@@ -17,6 +17,9 @@ GETTING STARTED
 DISPLAY
 The left side shows the folder tree of the phone. Folders shown in bold are backed up.
 The right side shows the folder tree of the assigned share.
+Without a connected phone, a share can be selected for viewing under "Backup target".
+It is then shown read-only (View only): files can be opened but not deleted,
+and no assignment is saved.
 A double click (or Enter) on a file opens it with the system's default application,
 e.g. images in the photo viewer. For this, a copy is loaded into a temporary folder.
 Selected files on the phone or on the share can be deleted via the context menu (right mouse button)
