@@ -27,6 +27,10 @@ import java.util.TreeMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.UnaryOperator;
 
+import de.soderer.handybackup.keepass.KeePassBackupHandler;
+import de.soderer.handybackup.keepass.KeePassFileDetector;
+import de.soderer.handybackup.keepass.KeePassMergeCallback;
+import de.soderer.handybackup.keepass.KeePassMerger;
 import de.soderer.handybackup.mtp.MtpDevice;
 import de.soderer.handybackup.mtp.MtpErrorType;
 import de.soderer.handybackup.mtp.MtpFile;
@@ -45,6 +49,10 @@ import de.soderer.utilities.LangResources;
  * - files already in the index (same device, path, size and date) are skipped without download
  * - files with content already in the share (SHA-256) are not stored again
  * - existing files in the share are never overwritten or deleted; name collisions get a suffix "_1", "_2" ...
+ *
+ * KeePass databases (*.kdbx) are not stored like media files, see {@link KeePassBackupHandler}: each new state is
+ * archived below &lt;basePath&gt;/KeePass/, changed files can be merged into a master file at the end of the run
+ * ({@link #processKeePassFiles(KeePassMerger, KeePassMergeCallback)}), and they are never deleted from the device.
  *
  * After a backup, files can be deleted from the device ({@link #findDeletionCandidates(int, UnaryOperator)},
  * {@link #deleteFromDevice(List, UnaryOperator)}). Only files that are verifiably stored in the share and
@@ -94,6 +102,9 @@ public class BackupEngine {
 	/** Results of the last {@link #run()}, needed for the deletion phase */
 	private List<MtpFile> scannedFiles = null;
 	private BackupIndex backupIndex = null;
+
+	/** KeePass files of the current or last {@link #run()}, waiting for the merge question */
+	private KeePassBackupHandler keePassHandler = null;
 
 	/** Progress of the current {@link #run()}, readable after an abort (e.g. lost connection) */
 	private volatile boolean scanFinished = false;
@@ -153,6 +164,8 @@ public class BackupEngine {
 
 		scanFinished = false;
 		savedCount = 0;
+		keePassHandler = new KeePassBackupHandler(new MtpKeePassPhoneAccess(mtpFileSystem));
+		final ShareKeePassTarget keePassTarget = new ShareKeePassTarget(backupTarget, share);
 		listener.onLog(LangResources.get("scanningPhoneFolders"));
 		final List<MtpFile> mediaFiles = scanMediaFiles(mtpFileSystem, customBackupFolders, () -> cancelled, listener);
 		scannedFiles = mediaFiles;
@@ -173,6 +186,23 @@ public class BackupEngine {
 				listener.onProgress(done, mediaFiles.size(), mediaFile.path());
 
 				final long sourceModified = toEpochMillis(mediaFile.modified());
+				if (KeePassFileDetector.hasKdbxExtension(mediaFile.name())) {
+					// Checked before the index, so a KDBX file stored as media file by an earlier version is handled too
+					try {
+						if (handleKeePassFile(mediaFile, keePassTarget)) {
+							done++;
+							continue;
+						}
+					} catch (final Exception e) {
+						if (MtpErrorType.isConnectionLost(e)) {
+							throw e;
+						}
+						errors++;
+						listener.onLog(LangResources.get("errorAtFile", mediaFile.path(), e.getMessage()));
+						done++;
+						continue;
+					}
+				}
 				if (index.containsSource(device.serialNumber(), mediaFile.path(), mediaFile.size(), sourceModified)) {
 					alreadySaved++;
 				} else {
@@ -208,6 +238,10 @@ public class BackupEngine {
 		}
 
 		listener.onProgress(done, mediaFiles.size(), null);
+		final int pendingKeePassFiles = keePassHandler.getPendingFiles().size();
+		if (pendingKeePassFiles > 0) {
+			listener.onLog(LangResources.get("keePassPendingCount", pendingKeePassFiles));
+		}
 		return new BackupResult(mediaFiles.size(), alreadySaved, copied, duplicates, errors, cancelled);
 	}
 
@@ -263,6 +297,10 @@ public class BackupEngine {
 				break;
 			}
 			listener.onProgress(done++, scannedFiles.size(), mediaFile.path());
+			if (KeePassFileDetector.hasKdbxExtension(mediaFile.name())) {
+				// KeePass databases are never deleted from the device
+				continue;
+			}
 			if (!isDeletionDue(deleteAfterDays, mediaFile.modified(), now)) {
 				continue;
 			}
@@ -308,6 +346,11 @@ public class BackupEngine {
 			}
 			final MtpFile scannedFile = candidate.file();
 			listener.onProgress(done++, candidates.size(), scannedFile.path());
+			if (KeePassFileDetector.hasKdbxExtension(scannedFile.name())) {
+				// Safety net: KeePass databases are never deleted from the device
+				skipped++;
+				continue;
+			}
 			final String exclusion = deleteExclusionLookup.apply(scannedFile.path());
 			if (exclusion != null) {
 				skipped++;
@@ -338,6 +381,55 @@ public class BackupEngine {
 		}
 		listener.onProgress(done, candidates.size(), null);
 		return new DeletionResult(deleted, deletedBytes, skipped, errors, cancelled);
+	}
+
+	/**
+	 * Number of changed KeePass files of the last {@link #run()} waiting for the merge question.
+	 */
+	public int getPendingKeePassFileCount() {
+		return keePassHandler == null ? 0 : keePassHandler.getPendingFiles().size();
+	}
+
+	/**
+	 * Asks for each changed KeePass file of the last {@link #run()} whether to merge it into the master file,
+	 * one after another, and merges after the password was entered. Call in the IO thread after {@link #run()}.
+	 */
+	public void processKeePassFiles(final KeePassMerger merger, final KeePassMergeCallback callback) {
+		if (keePassHandler != null) {
+			keePassHandler.processPending(merger, callback);
+		}
+	}
+
+	/**
+	 * Archives a KDBX file and remembers it for the merge question, if changed.
+	 *
+	 * @return false if the file has no KDBX content and is backed up as normal file
+	 */
+	private boolean handleKeePassFile(final MtpFile mediaFile, final ShareKeePassTarget keePassTarget) throws Exception {
+		final File tempFile = Files.createTempFile("handybackup_", ".kdbx").toFile();
+		final byte[] data;
+		try {
+			mtpFileSystem.download(mediaFile.path(), tempFile);
+			data = Files.readAllBytes(tempFile.toPath());
+		} finally {
+			Files.deleteIfExists(tempFile.toPath());
+		}
+		final KeePassBackupHandler.CollectResult result = keePassHandler.collect(device.serialNumber(), device.name(), mediaFile.path(), keePassTarget, data, MtpKeePassPhoneAccess.toPhoneFileState(mediaFile));
+		switch (result) {
+			case NOT_KDBX:
+				return false;
+			case STORED_AS_MASTER:
+				listener.onLog(LangResources.get("keePassStoredAsMaster", mediaFile.path(), keePassTarget.getMasterFilePath(KeePassBackupHandler.getDatabaseName(mediaFile.path()))));
+				break;
+			case PENDING:
+				listener.onLog(LangResources.get("keePassChanged", mediaFile.path()));
+				break;
+			case UNCHANGED:
+			default:
+				listener.onLog(LangResources.get("keePassUnchanged", mediaFile.path()));
+				break;
+		}
+		return true;
 	}
 
 	/**

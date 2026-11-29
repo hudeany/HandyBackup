@@ -25,7 +25,11 @@ public enum BackupType {
 
 	/** Contact files (vCard) */
 	CONTACTS(
-		"vcf");
+		"vcf"),
+
+	/** KeePass password databases, handled separately (archived, merged, never deleted from the phone) */
+	KEEPASS(
+		"kdbx");
 
 	private final Set<String> extensions;
 

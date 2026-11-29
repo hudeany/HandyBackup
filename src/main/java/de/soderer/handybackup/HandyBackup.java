@@ -73,6 +73,9 @@ import de.soderer.applicationbase.ApplicationConfigurationProperties;
 import de.soderer.applicationbase.ApplicationUpdateUtilities;
 import de.soderer.applicationbase.modern.ApplicationConfigurationDialog;
 import de.soderer.applicationbase.modern.UpdateableGuiApplication;
+import de.soderer.handybackup.keepass.KdbxKeePassMerger;
+import de.soderer.handybackup.keepass.KeePassMergeDialogs;
+import de.soderer.handybackup.keepass.KeePassMerger;
 import de.soderer.handybackup.mtp.MtpDevice;
 import de.soderer.handybackup.mtp.MtpErrorType;
 import de.soderer.handybackup.mtp.MtpFile;
@@ -172,6 +175,9 @@ public class HandyBackup extends UpdateableGuiApplication {
 
 	/** Text color of device folders whose default exclusion from the deletion was lifted */
 	private static final Color DELETE_RELEASED_COLOR = new Color(170, 100, 0);
+
+	/** Merges KeePass databases of the phone into their master files */
+	private static final KeePassMerger KEEPASS_MERGER = new KdbxKeePassMerger();
 
 	/** Prefix of the temporary folders holding copies of files opened for viewing */
 	private static final String VIEW_FOLDER_PREFIX = "handybackup_view_";
@@ -1030,6 +1036,10 @@ public class HandyBackup extends UpdateableGuiApplication {
 					engine.cancel();
 				}
 				final BackupEngine.BackupResult result = engine.run();
+				if (!result.cancelled() && engine.getPendingKeePassFileCount() > 0) {
+					// KeePass questions only at the end, after all media files are saved
+					processKeePassFiles(engine);
+				}
 				final BackupEngine finishedEngine = engine;
 				SwingUtilities.invokeLater(() -> onBackupFinished(finishedEngine, device, result, null));
 			} catch (final Throwable e) {
@@ -1040,6 +1050,14 @@ public class HandyBackup extends UpdateableGuiApplication {
 				runningBackup = null;
 			}
 		});
+	}
+
+	/**
+	 * Asks for each changed KeePass file whether to merge it into the master file. Called in the IO thread.
+	 */
+	private void processKeePassFiles(final BackupEngine engine) {
+		SwingUtilities.invokeLater(() -> setBusy(LangResources.get("keePassPhase")));
+		engine.processKeePassFiles(KEEPASS_MERGER, new KeePassMergeDialogs(this));
 	}
 
 	private void onBackupFinished(final BackupEngine engine, final MtpDevice device, final BackupEngine.BackupResult result, final Throwable error) {

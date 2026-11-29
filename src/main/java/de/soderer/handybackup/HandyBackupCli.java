@@ -270,6 +270,10 @@ public class HandyBackupCli {
 			System.out.println(LangResources.get(result.cancelled() ? "backupCancelled" : "backupFinished") + ": "
 				+ LangResources.get("backupSummary", result.found(), result.copied(), result.alreadySaved(), result.duplicates(), result.errors()));
 			boolean success = result.errors() == 0;
+			if (engine.getPendingKeePassFileCount() > 0) {
+				// No dialogs in the console: changed KeePass files are archived, merging is done in the GUI
+				System.out.println(LangResources.get("keePassCliNotMerged", engine.getPendingKeePassFileCount()));
+			}
 
 			if (result.cancelled() || deleteAfterDays < 0) {
 				return success;

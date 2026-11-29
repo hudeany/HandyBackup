@@ -23,5 +23,6 @@
 	<classpathentry kind="lib" path="lib/soderer-applicationbase-26.0.67.jar"/>
 	<classpathentry kind="lib" path="lib/soderer-console-26.0.18.jar"/>
 	<classpathentry kind="lib" path="lib/soderer-remote-26.0.25.jar"/>
+	<classpathentry kind="lib" path="lib/kdbx-26.1.13.jar"/>
 	<classpathentry kind="output" path="bin"/>
 </classpath>
